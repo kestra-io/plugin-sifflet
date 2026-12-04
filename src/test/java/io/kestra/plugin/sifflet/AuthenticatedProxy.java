@@ -19,10 +19,7 @@ import io.kestra.core.models.property.Property;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 
-/**
- * Raw loopback proxy (the JDK HttpServer cannot handle CONNECT). Answers 407 until the right Proxy-Authorization arrives.
- * Then a CONNECT tunnel is dropped, while a plain request gets the canned response.
- */
+/** Raw socket proxy: the JDK HttpServer cannot handle CONNECT. */
 final class AuthenticatedProxy implements AutoCloseable {
     static final String PASSWORD = "s3cret";
     static final String EXPECTED_AUTH = "Basic " + Base64.getEncoder().encodeToString(("kestra:" + PASSWORD).getBytes(StandardCharsets.UTF_8));
