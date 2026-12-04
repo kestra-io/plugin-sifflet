@@ -12,7 +12,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import com.sun.net.httpserver.HttpServer;
 
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
+import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContext;
 import io.kestra.core.runners.RunContextFactory;
 
@@ -107,12 +109,24 @@ class RunRuleTest {
                     var output = task.run(runContextFactory.of(Map.of()));
                     assertThat(output.getStatus(), is("FAILED"));
                     assertThat(output.getStatusCode(), is(407));
-                    assertThat(output.toString(), not(containsString(wrongPassword)));
+                    assertThat(String.valueOf(output.getResponse()), not(containsString(wrongPassword)));
                 } catch (Exception e) {
                     assertThat(String.valueOf(e.getMessage()), not(containsString(wrongPassword)));
                 }
             }
         }
+    }
+
+    @Test
+    void proxyAddressWithoutHttpTypeIsRejected() {
+        var proxy = ProxyConfiguration.builder()
+            .address(Property.ofValue("127.0.0.1"))
+            .port(Property.ofValue(3128))
+            .build();
+        var task = task("rule-bad-proxy", HTTP_BASE_URL).proxy(proxy).build();
+
+        var exception = assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of(Map.of())));
+        assertThat(exception.getMessage(), is("proxy.type must be HTTP when proxy.address is set (got DIRECT)"));
     }
 
     @Test

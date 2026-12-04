@@ -1,8 +1,10 @@
 package io.kestra.plugin.sifflet;
 
+import java.net.Proxy;
 import java.net.URI;
 import java.time.Duration;
 
+import io.kestra.core.exceptions.IllegalVariableEvaluationException;
 import io.kestra.core.http.HttpRequest;
 import io.kestra.core.http.client.HttpClient;
 import io.kestra.core.http.client.configurations.HttpConfiguration;
@@ -98,7 +100,7 @@ public class RunRule extends Task implements RunnableTask<RunRule.Output> {
     @Schema(
         title = "HTTP proxy",
         description = """
-            Proxy used to reach the Sifflet API. `type` must be `HTTP` (the default is `DIRECT`, which ignores the proxy). \
+            Proxy used to reach the Sifflet API. Set `type: HTTP`: with the default `DIRECT`, setting `address` fails the task. \
             Set `address` and `port`, and `username` and `password` for Basic authentication; store credentials with `secret()`. \
             An explicit proxy overrides the system proxy, which is only available on Kestra 2.0.12 and later."""
     )
@@ -113,6 +115,8 @@ public class RunRule extends Task implements RunnableTask<RunRule.Output> {
         String renderedRuleId = runContext.render(ruleId);
         String renderedBaseUrl = runContext.render(baseUrl != null ? baseUrl : "https://api.siffletdata.com");
         int timeout = requestTimeout != null ? requestTimeout : 30;
+
+        validateProxy(runContext);
 
         logger.info("Running Sifflet rule with ID: {}", renderedRuleId);
 
@@ -164,6 +168,20 @@ public class RunRule extends Task implements RunnableTask<RunRule.Output> {
                 .statusCode(statusCode)
                 .response(responseBody)
                 .build();
+        }
+    }
+
+    private void validateProxy(RunContext runContext) throws IllegalVariableEvaluationException {
+        if (proxy == null) {
+            return;
+        }
+        var rAddress = runContext.render(proxy.getAddress()).as(String.class).orElse(null);
+        if (rAddress == null || rAddress.isEmpty()) {
+            return;
+        }
+        var rType = runContext.render(proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.DIRECT);
+        if (rType != Proxy.Type.HTTP) {
+            throw new IllegalArgumentException("proxy.type must be HTTP when proxy.address is set (got " + rType + ")");
         }
     }
 
