@@ -1,15 +1,17 @@
 package io.kestra.plugin.sifflet;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 
-import org.slf4j.Logger;
-
+import io.kestra.core.http.HttpRequest;
+import io.kestra.core.http.client.HttpClient;
+import io.kestra.core.http.client.configurations.HttpConfiguration;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
+import io.kestra.core.http.client.configurations.TimeoutConfiguration;
 import io.kestra.core.models.annotations.Example;
 import io.kestra.core.models.annotations.Plugin;
+import io.kestra.core.models.annotations.PluginProperty;
+import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
@@ -18,7 +20,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
-import io.kestra.core.models.annotations.PluginProperty;
 
 @SuperBuilder
 @ToString
@@ -54,6 +55,23 @@ import io.kestra.core.models.annotations.PluginProperty;
                     ruleId: "rule-456"
                     requestTimeout: 60
                 """
+        ),
+        @Example(
+            title = "Run a Sifflet rule through an authenticated HTTP proxy", full = true, code = """
+                id: sifflet_flow
+                namespace: company.team
+                tasks:
+                  - id: run_rule_proxy
+                    type: io.kestra.plugin.sifflet.RunRule
+                    apiKey: "{{ secret('SIFFLET_API_KEY') }}"
+                    ruleId: "rule-123"
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: "{{ secret('PROXY_USERNAME') }}"
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     }
 )
@@ -77,9 +95,19 @@ public class RunRule extends Task implements RunnableTask<RunRule.Output> {
     @PluginProperty(group = "execution")
     private Integer requestTimeout;
 
+    @Schema(
+        title = "HTTP proxy",
+        description = """
+            Proxy used to reach the Sifflet API. `type` must be `HTTP` (the default is `DIRECT`, which ignores the proxy). \
+            Set `address` and `port`, and `username` and `password` for Basic authentication; store credentials with `secret()`. \
+            An explicit proxy overrides the system proxy, which is only available on Kestra 2.0.12 and later."""
+    )
+    @PluginProperty(group = "connection")
+    private ProxyConfiguration proxy;
+
     @Override
     public Output run(RunContext runContext) throws Exception {
-        Logger logger = runContext.logger();
+        var logger = runContext.logger();
 
         String renderedApiKey = runContext.render(apiKey);
         String renderedRuleId = runContext.render(ruleId);
@@ -88,30 +116,35 @@ public class RunRule extends Task implements RunnableTask<RunRule.Output> {
 
         logger.info("Running Sifflet rule with ID: {}", renderedRuleId);
 
-        // Create HTTP client
-        HttpClient client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(timeout))
+        var apiUrl = renderedBaseUrl + "/api/v1/rules/" + renderedRuleId + "/_run";
+
+        var configuration = HttpConfiguration.builder()
+            .proxy(proxy)
+            .timeout(
+                TimeoutConfiguration.builder()
+                    .connectTimeout(Property.ofValue(Duration.ofSeconds(timeout)))
+                    .readIdleTimeout(Property.ofValue(Duration.ofSeconds(timeout)))
+                    .build()
+            )
+            .allowFailed(Property.ofValue(true))
+            .followRedirects(Property.ofValue(false))
             .build();
 
-        // Build the API endpoint URL
-        String apiUrl = renderedBaseUrl + "/api/v1/rules/" + renderedRuleId + "/_run";
-
-        // Create HTTP request
-        HttpRequest request = HttpRequest.newBuilder()
+        var request = HttpRequest.builder()
+            .method("POST")
             .uri(URI.create(apiUrl))
-            .header("Authorization", "Bearer " + renderedApiKey)
-            .header("Content-Type", "application/json")
-            .timeout(Duration.ofSeconds(timeout))
-            .POST(HttpRequest.BodyPublishers.noBody())
+            .addHeader("Authorization", "Bearer " + renderedApiKey)
+            .addHeader("Content-Type", "application/json")
             .build();
 
-        // Execute the request
         logger.debug("Sending request to: {}", apiUrl);
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-
-        // Process the response
-        int statusCode = response.statusCode();
-        String responseBody = response.body();
+        int statusCode;
+        String responseBody;
+        try (var client = new HttpClient(runContext, configuration)) {
+            var response = client.request(request, String.class);
+            statusCode = response.getStatus().getCode();
+            responseBody = response.getBody();
+        }
 
         logger.debug("Received response with status code: {}", statusCode);
 
